@@ -42,6 +42,7 @@ public final class AttestationUtils {
 
     private static volatile byte[] sBootKey;
     private static volatile byte[] sBootHash;
+    private static volatile byte[] sModuleHash;
     private static volatile boolean sTeeBroken = false;
     private static volatile boolean sBootKeyFallback;
     private static volatile boolean sBootHashFallback;
@@ -50,20 +51,35 @@ public final class AttestationUtils {
     private AttestationUtils() {}
 
     public static byte[] getModuleHash() {
-        try {
-            byte[] modulesDer = KeyStore2.getInstance()
-                    .getSupplementaryAttestationInfo(Tag.MODULE_HASH);
-            if (modulesDer == null || modulesDer.length == 0) {
-                Log.w(TAG, "MODULE_HASH supplementary data unavailable");
+        byte[] cached = sModuleHash;
+        if (cached != null) {
+            return cached.length == 0 ? null : cached;
+        }
+        synchronized (AttestationUtils.class) {
+            cached = sModuleHash;
+            if (cached != null) {
+                return cached.length == 0 ? null : cached;
+            }
+            try {
+                byte[] modulesDer = KeyStore2.getInstance()
+                        .getSupplementaryAttestationInfo(Tag.MODULE_HASH);
+                if (modulesDer == null || modulesDer.length == 0) {
+                    Log.w(TAG, "MODULE_HASH supplementary data unavailable");
+                    sModuleHash = new byte[0];
+                    return null;
+                }
+                cached = MessageDigest.getInstance("SHA-256").digest(modulesDer);
+                sModuleHash = cached;
+                return cached;
+            } catch (KeyStoreException | java.security.NoSuchAlgorithmException e) {
+                Log.w(TAG, "Unable to calculate MODULE_HASH from Keystore2", e);
+                sModuleHash = new byte[0];
+                return null;
+            } catch (RuntimeException e) {
+                Log.w(TAG, "MODULE_HASH query failed", e);
+                sModuleHash = new byte[0];
                 return null;
             }
-            return MessageDigest.getInstance("SHA-256").digest(modulesDer);
-        } catch (KeyStoreException | java.security.NoSuchAlgorithmException e) {
-            Log.w(TAG, "Unable to calculate MODULE_HASH from Keystore2", e);
-            return null;
-        } catch (RuntimeException e) {
-            Log.w(TAG, "MODULE_HASH query failed", e);
-            return null;
         }
     }
 
@@ -75,8 +91,13 @@ public final class AttestationUtils {
         return sTeeBroken;
     }
 
-    /** Called after a successful keybox replacement, not during a failed fetch. */
-    public static synchronized void invalidateFallbackBootState() {
+    /**
+     * Called after a successful keybox replacement, not after a failed fetch.
+     * Must not take AttestationUtils.class: boot-hash derivation holds that lock
+     * while it may initialize TrickyStoreService and refresh the keybox.
+     * Volatile fields provide visibility without reversing the lock order.
+     */
+    public static void invalidateFallbackBootState() {
         if (sBootKeyFallback) sBootKey = null;
         if (sBootHashFallback) sBootHash = null;
     }
@@ -385,14 +406,14 @@ public final class AttestationUtils {
     }
 
     public static int getAttestVersion() {
+        final int firstApiLevel = SystemProperties.getInt("ro.product.first_api_level", -1);
+        if (firstApiLevel > 0) {
+            return apiLevelToAttestVersion(firstApiLevel);
+        }
         final int sdkVersion = getSdkAttestVersion();
         final int halVersion = getKeyMintAidlVersion();
         if (halVersion > 0 && sdkVersion >= 100) {
             return Math.min(sdkVersion, halVersion * 100);
-        }
-        final int firstApiLevel = SystemProperties.getInt("ro.product.first_api_level", -1);
-        if (firstApiLevel > 0) {
-            return apiLevelToAttestVersion(firstApiLevel);
         }
         return sdkVersion;
     }
@@ -428,10 +449,10 @@ public final class AttestationUtils {
 
     private static int getKeyMintAidlVersion() {
         int cached = sKeyMintAidlVersion;
-        if (cached > 0) return cached;
+        if (cached != 0) return cached;
         synchronized (AttestationUtils.class) {
             cached = sKeyMintAidlVersion;
-            if (cached > 0) return cached;
+            if (cached != 0) return cached;
 
             int declared = findDeclaredKeyMintVersion();
             if (declared < 1) declared = findVintfKeyMintVersion();
@@ -445,6 +466,7 @@ public final class AttestationUtils {
                         + ", runtime=" + running + ", effective=" + detected);
                 return detected;
             }
+            sKeyMintAidlVersion = -1;
             Log.w(TAG, "KeyMint HAL version unavailable; using Android SDK fallback");
             return -1;
         }
@@ -625,6 +647,11 @@ public final class AttestationUtils {
             Integer parsed = parsePatchLevel(level.vendor, isLong);
             if (parsed != null) return parsed;
         }
+        String vendor = SystemProperties.get("ro.vendor.build.security_patch", "");
+        if (!vendor.isEmpty()) {
+            Integer parsed = parsePatchLevel(vendor, isLong);
+            if (parsed != null) return parsed;
+        }
         return convertPatchLevel(Build.VERSION.SECURITY_PATCH, isLong);
     }
 
@@ -664,43 +691,68 @@ public final class AttestationUtils {
                 TrickyStoreService.getInstance().getCustomPatchLevelForPackage(packages), isLong);
     }
 
+    /** Check YYYYMM or YYYYMMDD patch dates (with optional dashes), including leap years. */
+    public static boolean isValidPatchLevel(String value) {
+        return parsePatchDate(value) != null;
+    }
+
+    private static final java.util.regex.Pattern PATCH_DATE_FORMAT =
+            java.util.regex.Pattern.compile(
+                    "(?:[0-9]{6}|[0-9]{8}|[0-9]{4}-[0-9]{2}|[0-9]{4}-[0-9]{2}-[0-9]{2})");
+
+    /** Returns year, month and day. Month-only patch dates resolve to the first day. */
+    private static int[] parsePatchDate(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        if (!PATCH_DATE_FORMAT.matcher(trimmed).matches()) return null;
+        String normalized = trimmed.replace("-", "");
+        if (normalized.length() != 6 && normalized.length() != 8) return null;
+        for (int i = 0; i < normalized.length(); i++) {
+            char c = normalized.charAt(i);
+            if (c < '0' || c > '9') return null;
+        }
+        try {
+            int year = Integer.parseInt(normalized.substring(0, 4));
+            int month = Integer.parseInt(normalized.substring(4, 6));
+            int day = normalized.length() == 8
+                    ? Integer.parseInt(normalized.substring(6, 8)) : 1;
+            return isValidPatchDate(year, month, day)
+                    ? new int[] {year, month, day} : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static boolean isValidPatchDate(int year, int month, int day) {
+        return year >= 2024 && year <= java.time.Year.now().getValue()
+                && month >= 1 && month <= 12
+                && day >= 1 && day <= java.time.YearMonth.of(year, month).lengthOfMonth();
+    }
+
     private static Integer parsePatchLevel(String value, boolean isLong) {
         if (value == null || value.equalsIgnoreCase("no") || value.equalsIgnoreCase("prop")) {
             return null;
         }
-
-        String normalized = value.replace("-", "");
-        try {
-            if (normalized.length() == 8) {
-                int year = Integer.parseInt(normalized.substring(0, 4));
-                int month = Integer.parseInt(normalized.substring(4, 6));
-                int day = Integer.parseInt(normalized.substring(6, 8));
-                return isLong ? year * 10000 + month * 100 + day : year * 100 + month;
-            } else if (normalized.length() == 6) {
-                int year = Integer.parseInt(normalized.substring(0, 4));
-                int month = Integer.parseInt(normalized.substring(4, 6));
-                return isLong ? year * 10000 + month * 100 : year * 100 + month;
-            }
-        } catch (NumberFormatException e) {
-            Log.e(TAG, "Failed to parse patch level: " + value, e);
+        int[] date = parsePatchDate(value);
+        if (date == null) {
+            Log.w(TAG, "Ignoring invalid patch level: " + value);
+            return null;
         }
-        return null;
+        return isLong ? date[0] * 10000 + date[1] * 100 + date[2]
+                : date[0] * 100 + date[1];
     }
 
     public static int convertPatchLevel(String patchString, boolean isLong) {
-        try {
-            String[] parts = patchString.split("-");
-            if (isLong && parts.length >= 3) {
-                return Integer.parseInt(parts[0]) * 10000 +
-                       Integer.parseInt(parts[1]) * 100 +
-                       Integer.parseInt(parts[2]);
-            } else if (parts.length >= 2) {
-                return Integer.parseInt(parts[0]) * 100 + Integer.parseInt(parts[1]);
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Invalid patch level format: " + patchString, e);
+        int[] date = parsePatchDate(patchString);
+        if (date != null) {
+            return isLong ? date[0] * 10000 + date[1] * 100 + date[2]
+                    : date[0] * 100 + date[1];
         }
-        return 202404;
+        // Fixed fallback instead of asserting today's date is a device security patch.
+        // Invalid configured patch levels are ignored above. Respect the requested form
+        // so vendor/boot (YYYYMMDD) do not fall back to a month-only value.
+        Log.e(TAG, "Invalid patch level format: " + patchString);
+        return isLong ? 20240401 : 202404;
     }
 
     public static byte[] computeModuleHash() {
