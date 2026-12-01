@@ -129,6 +129,7 @@ import com.android.systemui.keyguard.ui.transitions.BlurConfig;
 import com.android.systemui.keyguard.ui.viewmodel.DreamingToLockscreenTransitionViewModel;
 import com.android.systemui.keyguard.ui.viewmodel.KeyguardTouchHandlingViewModel;
 import com.android.systemui.axdynamicbar.domain.AxDynamicBarSettings;
+import com.android.systemui.axdynamicbar.ui.AxDynamicBarKeyguardExpansion;
 import com.android.systemui.media.controls.domain.pipeline.MediaDataManager;
 import com.android.systemui.media.controls.ui.controller.KeyguardMediaController;
 import com.android.systemui.media.controls.ui.controller.MediaHierarchyManager;
@@ -473,6 +474,7 @@ public final class NotificationPanelViewController implements
     private final CommandQueue mCommandQueue;
     private final MediaDataManager mMediaDataManager;
     private final AxDynamicBarSettings mDynamicBarSettings;
+    private final Lazy<AxDynamicBarKeyguardExpansion> mDynamicBarKeyguardExpansion;
     @PanelState
     private int mCurrentPanelState = STATE_CLOSED;
     @Deprecated // Use SysUIStateInteractor instead
@@ -624,6 +626,7 @@ public final class NotificationPanelViewController implements
             ScrimController scrimController,
             MediaDataManager mediaDataManager,
             AxDynamicBarSettings dynamicBarSettings,
+            Lazy<AxDynamicBarKeyguardExpansion> dynamicBarKeyguardExpansion,
             NotificationShadeDepthController notificationShadeDepthController,
             AmbientState ambientState,
             KeyguardMediaController keyguardMediaController,
@@ -777,6 +780,7 @@ public final class NotificationPanelViewController implements
         mScrimController = scrimController;
         mMediaDataManager = mediaDataManager;
         mDynamicBarSettings = dynamicBarSettings;
+        mDynamicBarKeyguardExpansion = dynamicBarKeyguardExpansion;
         mTapAgainViewController = tapAgainViewController;
         mSysUiState = sysUiState;
         mSysUIStateDisplaysInteractor = sysUIStateDisplaysInteractor;
@@ -975,6 +979,8 @@ public final class NotificationPanelViewController implements
                 mBrightnessMirrorShowingRepository.isShowing(),
                 this::onBrightnessMirrorShowingChanged
         );
+        collectFlow(mView, mDynamicBarKeyguardExpansion.get().isExpanded(),
+                expanded -> updateClockAppearance(), mMainDispatcher);
     }
 
     private void onBrightnessMirrorShowingChanged(boolean isShowing) {
@@ -1210,6 +1216,10 @@ public final class NotificationPanelViewController implements
     }
 
     private ClockSize computeDesiredClockSize() {
+        // The open Dynamic Bar card sits below the small clock.
+        if (mDynamicBarKeyguardExpansion.get().isExpanded().getValue()) {
+            return ClockSize.SMALL;
+        }
         if (mSplitShadeEnabled) {
             return computeDesiredClockSizeForSplitShade();
         }
