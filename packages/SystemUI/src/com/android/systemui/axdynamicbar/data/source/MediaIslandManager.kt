@@ -22,7 +22,6 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.dagger.qualifiers.Main
-import com.android.systemui.media.MediaSessionManager
 import com.android.systemui.media.NotificationMediaManager
 import com.android.systemui.media.dialog.MediaOutputDialogManager
 import com.android.systemui.plugins.ActivityStarter
@@ -108,42 +107,6 @@ constructor(
         SystemMediaSessionManager.OnActiveSessionsChangedListener { controllers ->
             onActiveSessionsChanged(controllers.orEmpty())
         }
-
-    private val mediaSessionListener = object : MediaSessionManager.MediaDataListener {
-        override fun onMediaColorsChanged(color: Int) {}
-
-        override fun onAlbumArtChanged(drawable: Drawable?) {
-            if (!listening || sameArtwork(sessionAlbumArt, drawable)) return
-            // Some players resend the cover with every update; a new drawable of the same pixels
-            // would crossfade the chip icon.
-            if (sameArtwork(_mediaEvent.value?.albumArt, drawable)) {
-                sessionAlbumArt = _mediaEvent.value?.albumArt
-                return
-            }
-            sessionAlbumArt = drawable
-            _mediaEvent.update { event -> event?.copy(albumArt = drawable) }
-        }
-
-        override fun onAppIconChanged(drawable: Drawable) {
-            if (!listening || sessionAppIcon === drawable) return
-            sessionAppIcon = drawable
-            _mediaEvent.update { event -> event?.copy(appIcon = drawable) }
-        }
-
-        override fun onMetadataChanged(track: String, artist: String) {
-            if (!listening) return
-            _mediaEvent.update { event ->
-                if (event == null) return@update event
-                val normalizedTrack = track.takeUnless { it == "Unknown" } ?: event.track
-                val normalizedArtist = artist.takeUnless { it == "Unknown" } ?: event.artist
-                if (event.track == normalizedTrack && event.artist == normalizedArtist) {
-                    event
-                } else {
-                    event.copy(track = normalizedTrack, artist = normalizedArtist)
-                }
-            }
-        }
-    }
 
     private fun sameArtwork(a: Drawable?, b: Drawable?): Boolean {
         if (a === b) return true
@@ -463,7 +426,6 @@ constructor(
         if (listening) return
         listening = true
         notificationMediaManager.addCallback(mediaListener)
-        MediaSessionManager.get().addListener(mediaSessionListener)
         try {
             setActiveController(pickController(activeSessions(), null, null, null))
             systemMediaSessionManager.addOnActiveSessionsChangedListener(
@@ -481,7 +443,6 @@ constructor(
         listening = false
         stopProgressPolling()
         notificationMediaManager.removeCallback(mediaListener)
-        MediaSessionManager.get().removeListener(mediaSessionListener)
         try {
             systemMediaSessionManager.removeOnActiveSessionsChangedListener(sessionChangedListener)
         } catch (_: Exception) {}

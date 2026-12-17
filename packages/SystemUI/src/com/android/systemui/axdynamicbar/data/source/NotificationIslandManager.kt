@@ -1,6 +1,7 @@
 package com.android.systemui.axdynamicbar.data.source
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Person
 import android.content.Context
@@ -23,7 +24,9 @@ import com.android.systemui.axdynamicbar.model.IslandEvent
 import com.android.systemui.axdynamicbar.model.RecordingState
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
-import com.android.systemui.util.ScrimUtils
+import android.service.notification.NotificationListenerService.Ranking
+import android.service.notification.NotificationListenerService.RankingMap
+import com.android.systemui.statusbar.NotificationListener
 import java.util.Objects
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -44,6 +47,7 @@ class NotificationIslandManager
 constructor(
     @Application private val context: Context,
     @Application private val applicationScope: CoroutineScope,
+    private val notificationListener: NotificationListener,
 ) {
     companion object {
         private const val TAG = "NotificationIslandManager"
@@ -193,9 +197,24 @@ constructor(
     private var timerOriginalDurationMs: Long = 0L
     private var stopwatchNotificationKey: String? = null
 
-    private val scrimListener =
-        object : ScrimUtils.ScrimEventListener {
-            override fun onNotificationRemoved(sbn: StatusBarNotification) {
+    private val notificationHandler =
+        object : NotificationListener.NotificationHandler {
+            override fun onNotificationsInitialized() {}
+            override fun onNotificationRankingUpdate(rankingMap: RankingMap) {}
+
+            override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap) {
+                handleNotificationRemoved(sbn)
+            }
+
+            override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap) {
+                val ranking = Ranking()
+                val isSilent = rankingMap.getRanking(sbn.key, ranking) &&
+                    (ranking.isAmbient || ranking.importance < NotificationManager.IMPORTANCE_DEFAULT)
+                handleNotificationPosted(sbn, isSilent)
+            }
+        }
+
+    private fun handleNotificationRemoved(sbn: StatusBarNotification) {
                 if (!listening) return
                 seenSignatures.remove(sbn.key)
 
@@ -254,7 +273,7 @@ constructor(
                 notificationRemovedFlow.tryEmit(sbn.key)
             }
 
-            override fun onNotificationPosted(sbn: StatusBarNotification, isSilent: Boolean) {
+    private fun handleNotificationPosted(sbn: StatusBarNotification, isSilent: Boolean) {
                 if (!listening) return
                 val pkg = sbn.packageName ?: return
                 val extras = sbn.notification?.extras ?: return
@@ -632,18 +651,17 @@ constructor(
                 notificationFlow.tryEmit(event)
                 onNotificationPosted?.invoke(event)
             }
-        }
 
     fun startListening() {
         if (listening) return
         listening = true
-        ScrimUtils.get().addListener(scrimListener)
+        notificationListener.addNotificationHandler(notificationHandler)
     }
 
     fun stopListening() {
         if (!listening) return
         listening = false
-        ScrimUtils.get().removeListener(scrimListener)
+        notificationListener.removeNotificationHandler(notificationHandler)
         seenSignatures.clear()
         activeNotificationKeys.clear()
         appLabelCache.evictAll()

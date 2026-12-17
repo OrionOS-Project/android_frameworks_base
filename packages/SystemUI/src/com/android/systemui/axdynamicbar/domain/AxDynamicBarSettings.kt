@@ -45,7 +45,7 @@ class AxDynamicBarSettings @Inject constructor(
         const val LYRICS_ORIGINAL = 0
         const val LYRICS_ROMANIZED = 1
         const val LYRICS_TRANSLATED = 2
-        const val KEY_SHADE_COLOR_STYLE = Settings.Secure.SHADE_COLOR_STYLE
+        const val KEY_SHADE_COLOR_STYLE = "shade_color_style"
     }
 
     private val _isEnabled = MutableStateFlow(false)

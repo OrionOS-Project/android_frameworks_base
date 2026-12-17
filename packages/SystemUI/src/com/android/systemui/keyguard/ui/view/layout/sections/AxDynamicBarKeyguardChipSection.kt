@@ -5,6 +5,7 @@ import android.content.Context
 import android.transition.TransitionManager
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import com.android.axion.compose.host.AxComposeView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintSet
@@ -22,7 +23,6 @@ import com.android.systemui.plugins.keyguard.ui.clocks.ClockViewIds
 import com.android.systemui.res.R
 import com.android.systemui.shade.ShadeDisplayAware
 import com.android.systemui.statusbar.KeyguardIndicationController
-import com.android.systemui.util.ScrimUtils
 import javax.inject.Inject
 import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.flow.collectLatest
@@ -39,12 +39,7 @@ private val HIDDEN_VIEW_IDS = listOf(
     R.id.status_view_media_container,
     R.id.shared_notification_container,
     R.id.notificationShelf,
-    R.id.bc_smartspace_view,
-    R.id.smartspace_card_pager,
-    R.id.smartspace_page_indicator,
     R.id.keyguard_slice_view,
-    R.id.keyguard_weather_area,
-    R.id.clock_ls,
 )
 
 // Hidden views come back even if the card never reports that it finished closing.
@@ -66,7 +61,6 @@ constructor(
     private val tapCatcherId = R.id.ax_dynamic_bar_keyguard_tap_catcher
     private var bindHandle: DisposableHandle? = null
     private var expansionHandle: DisposableHandle? = null
-    private var enforceAction: Runnable? = null
     private var viewsHidden = false
 
     override fun addViews(constraintLayout: ConstraintLayout) {
@@ -165,11 +159,16 @@ constructor(
         }
     }
 
+    private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
+
     private fun rebindPreDrawAction(constraintLayout: ConstraintLayout, expanded: Boolean) {
-        enforceAction?.let { ScrimUtils.get().removeKeyguardPreDrawAction(it) }
-        enforceAction = if (expanded) {
-            Runnable { enforceHidden(constraintLayout) }.also {
-                ScrimUtils.get().addKeyguardPreDrawAction(it)
+        preDrawListener?.let { constraintLayout.viewTreeObserver.removeOnPreDrawListener(it) }
+        preDrawListener = if (expanded) {
+            ViewTreeObserver.OnPreDrawListener {
+                enforceHidden(constraintLayout)
+                true
+            }.also {
+                constraintLayout.viewTreeObserver.addOnPreDrawListener(it)
             }
         } else null
     }
@@ -237,10 +236,7 @@ constructor(
         }
     }
 
-    // A custom clock style replaces the plugin clock views, so the card sits below it instead.
-    private fun clockAnchorId(): Int =
-        if (clockInteractor.isCustomClockEnabled.value) R.id.clock_ls
-        else ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL
+    private fun clockAnchorId(): Int = ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL
 
     private fun applyExpandedLp(composeView: View) {
         val lp = composeView.layoutParams as ConstraintLayout.LayoutParams
@@ -289,8 +285,8 @@ constructor(
 
     override fun removeViews(constraintLayout: ConstraintLayout) {
         TransitionManager.endTransitions(constraintLayout)
-        enforceAction?.let { ScrimUtils.get().removeKeyguardPreDrawAction(it) }
-        enforceAction = null
+        preDrawListener?.let { constraintLayout.viewTreeObserver.removeOnPreDrawListener(it) }
+        preDrawListener = null
         expansionHandle?.dispose()
         expansionHandle = null
         bindHandle?.dispose()

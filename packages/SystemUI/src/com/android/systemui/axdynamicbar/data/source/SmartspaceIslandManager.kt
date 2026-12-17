@@ -35,8 +35,6 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Application
 import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.settings.UserTracker
-import com.google.android.systemui.keyguard.domain.interactor.AmbientIndicationInteractor
-import com.google.android.systemui.keyguard.shared.AmbientIndicationMusic
 import java.util.concurrent.Executor
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -54,7 +52,6 @@ constructor(
     @Application private val applicationScope: CoroutineScope,
     @Background private val bgExecutor: Executor,
     private val userTracker: UserTracker,
-    private val ambientIndicationInteractor: AmbientIndicationInteractor,
 ) {
     private val _sportsEvents = MutableStateFlow<List<IslandEvent.Sports>>(emptyList())
     val sportsEvents: StateFlow<List<IslandEvent.Sports>> = _sportsEvents.asStateFlow()
@@ -97,10 +94,6 @@ constructor(
             openSession()
         }
         userTracker.addCallback(userCallback, bgExecutor)
-        nowPlayingJob =
-            applicationScope.launch {
-                ambientIndicationInteractor.ambientMusicState.collect { onAmbientMusic(it) }
-            }
     }
 
     fun stopListening() {
@@ -136,57 +129,6 @@ constructor(
             dismissedNowPlayingTitle = lastNowPlayingTitle
             _nowPlayingEvent.value = null
         }
-    }
-
-    private fun onAmbientMusic(music: AmbientIndicationMusic?) {
-        synchronized(lock) {
-            if (!listening) return
-            val event = music?.let { toNowPlaying(it) }
-            if (event == null) {
-                lastNowPlayingTitle = null
-                dismissedNowPlayingTitle = null
-                _nowPlayingEvent.value = null
-                return
-            }
-            val title = event.songTitle
-            lastNowPlayingTitle = title
-            if (title == dismissedNowPlayingTitle) {
-                _nowPlayingEvent.value = null
-                return
-            }
-            dismissedNowPlayingTitle = null
-            _nowPlayingEvent.value = event
-        }
-    }
-
-    private fun toNowPlaying(music: AmbientIndicationMusic): IslandEvent.NowPlaying? {
-        val extended = music.extendedIndication
-        if (extended?.isSongSearching == true) return null
-        val songTitle = extended?.songTitle?.toString()?.trim().orEmpty()
-        val artistName = extended?.artistName?.toString()?.trim().orEmpty()
-        val text = music.text?.toString()?.trim().orEmpty()
-
-        val (title, artist) =
-            when {
-                songTitle.isNotEmpty() -> songTitle to artistName
-                text.isNotEmpty() -> splitSongText(text)
-                else -> return null
-            }
-        return IslandEvent.NowPlaying(
-            songTitle = title,
-            artist = artist,
-            key = NOW_PLAYING_KEY,
-            contentIntent = music.openIntent,
-        )
-    }
-
-    private fun splitSongText(text: String): Pair<String, String> {
-        NOW_PLAYING_BY_PATTERN.find(text)?.let {
-            return it.groupValues[1].trim() to it.groupValues[2].trim()
-        }
-        val dashParts = text.split(" - ", " – ", limit = 2)
-        if (dashParts.size == 2) return dashParts[0].trim() to dashParts[1].trim()
-        return text to ""
     }
 
     // endregion
