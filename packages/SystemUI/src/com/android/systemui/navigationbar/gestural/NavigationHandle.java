@@ -21,10 +21,16 @@ import android.animation.ObjectAnimator;
 import android.annotation.ColorInt;
 import android.content.Context;
 import android.content.res.Resources;
+import android.database.ContentObserver;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.drawable.Drawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.UserHandle;
 import android.util.AttributeSet;
+
+import lineageos.providers.LineageSettings;
 import android.util.FloatProperty;
 import android.view.ContextThemeWrapper;
 import android.view.View;
@@ -47,6 +53,15 @@ public class NavigationHandle extends View implements ButtonInterface {
     private final float mShrinkWidthForAnimation;
     private boolean mRequiresInvalidate;
     private boolean mShrink;
+    private boolean mShowHint = true;
+
+    private final ContentObserver mHintObserver =
+            new ContentObserver(new Handler(Looper.getMainLooper())) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    updateShowHint();
+                }
+            };
 
     private ObjectAnimator mPulseAnimator = null;
     private float mPulseAnimationProgress;
@@ -100,8 +115,37 @@ public class NavigationHandle extends View implements ButtonInterface {
     }
 
     @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        mContext.getContentResolver().registerContentObserver(
+                LineageSettings.System.getUriFor(LineageSettings.System.NAVIGATION_BAR_HINT),
+                false, mHintObserver, UserHandle.USER_ALL);
+        updateShowHint();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        mContext.getContentResolver().unregisterContentObserver(mHintObserver);
+        super.onDetachedFromWindow();
+    }
+
+    private void updateShowHint() {
+        final boolean show = LineageSettings.System.getIntForUser(
+                mContext.getContentResolver(),
+                LineageSettings.System.NAVIGATION_BAR_HINT,
+                1, UserHandle.USER_CURRENT) != 0;
+        if (mShowHint != show) {
+            mShowHint = show;
+            invalidate();
+        }
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        if (!mShowHint) {
+            return;
+        }
 
         // Draw that bar
         int navHeight = getHeight();
