@@ -207,6 +207,13 @@ constructor(
             override fun onNotificationRemoved(
                 sbn: StatusBarNotification,
                 rankingMap: RankingMap,
+            ) {
+                handleNotificationRemoved(sbn)
+            }
+
+            override fun onNotificationRemoved(
+                sbn: StatusBarNotification,
+                rankingMap: RankingMap,
                 reason: Int,
             ) {
                 handleNotificationRemoved(sbn)
