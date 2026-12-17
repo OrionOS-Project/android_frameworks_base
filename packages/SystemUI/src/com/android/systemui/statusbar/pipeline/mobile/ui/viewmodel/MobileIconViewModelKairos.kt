@@ -17,6 +17,7 @@
 package com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel
 
 import com.android.settingslib.R as settingsLibR
+import com.android.settingslib.mobile.TelephonyIcons
 import com.android.systemui.activated
 import com.android.systemui.common.shared.model.ContentDescription
 import com.android.systemui.common.shared.model.Icon
@@ -295,18 +296,32 @@ private class CellularIconViewModelKairos(
             }
 
     override val networkTypeIcon: KairosState<Icon.Resource?> =
-        combine(iconInteractor.networkTypeIconGroup, showNetworkTypeIcon) {
-            networkTypeIconGroup,
-            shouldShow ->
+        combine(
+            iconInteractor.networkTypeIconGroup,
+            showNetworkTypeIcon,
+            iconInteractor.shouldShowFourgIcon,
+        ) { networkTypeIconGroup, shouldShow, shouldShowFourgIcon ->
             val desc =
                 if (networkTypeIconGroup.contentDescription != 0) {
-                    ContentDescription.Resource(networkTypeIconGroup.contentDescription)
+                    val contDesc =
+                        if (shouldShowFourgIcon) {
+                            convertLteToFourg(networkTypeIconGroup.contentDescription)
+                        } else {
+                            networkTypeIconGroup.contentDescription
+                        }
+                    ContentDescription.Resource(contDesc)
                 } else {
                     null
                 }
             val icon =
                 if (networkTypeIconGroup.iconId != 0) {
-                    Icon.Resource(networkTypeIconGroup.iconId, desc)
+                    val contIcon =
+                        if (shouldShowFourgIcon) {
+                            convertLteToFourg(networkTypeIconGroup.iconId)
+                        } else {
+                            networkTypeIconGroup.iconId
+                        }
+                    Icon.Resource(contIcon, desc)
                 } else {
                     null
                 }
@@ -315,6 +330,20 @@ private class CellularIconViewModelKairos(
                 else -> icon
             }
         }
+
+    private fun convertLteToFourg(res: Int): Int {
+        return when (res) {
+            settingsLibR.string.data_connection_lte,
+            settingsLibR.string.data_connection_4g_lte -> settingsLibR.string.data_connection_4g
+            settingsLibR.string.data_connection_lte_plus,
+            settingsLibR.string.data_connection_4g_lte_plus -> settingsLibR.string.data_connection_4g_plus
+            TelephonyIcons.ICON_LTE,
+            TelephonyIcons.ICON_4G_LTE -> TelephonyIcons.ICON_4G
+            TelephonyIcons.ICON_LTE_PLUS,
+            TelephonyIcons.ICON_4G_LTE_PLUS -> TelephonyIcons.ICON_4G_PLUS
+            else -> res
+        }
+    }
 
     override val networkTypeBackground: KairosState<Icon.Resource?> =
         iconInteractor.showSliceAttribution.map {
