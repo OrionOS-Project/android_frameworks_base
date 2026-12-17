@@ -197,12 +197,18 @@ constructor(
     private var timerOriginalDurationMs: Long = 0L
     private var stopwatchNotificationKey: String? = null
 
+    private var handlerRegistered = false
+
     private val notificationHandler =
         object : NotificationListener.NotificationHandler {
             override fun onNotificationsInitialized() {}
             override fun onNotificationRankingUpdate(rankingMap: RankingMap) {}
 
-            override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap) {
+            override fun onNotificationRemoved(
+                sbn: StatusBarNotification,
+                rankingMap: RankingMap,
+                reason: Int,
+            ) {
                 handleNotificationRemoved(sbn)
             }
 
@@ -655,13 +661,15 @@ constructor(
     fun startListening() {
         if (listening) return
         listening = true
-        notificationListener.addNotificationHandler(notificationHandler)
+        if (!handlerRegistered) {
+            notificationListener.addNotificationHandler(notificationHandler)
+            handlerRegistered = true
+        }
     }
 
     fun stopListening() {
         if (!listening) return
         listening = false
-        notificationListener.removeNotificationHandler(notificationHandler)
         seenSignatures.clear()
         activeNotificationKeys.clear()
         appLabelCache.evictAll()
